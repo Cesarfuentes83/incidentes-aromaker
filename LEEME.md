@@ -18,7 +18,7 @@ Los incidentes **nunca** se suben a Git: contienen nombres y denuncias. `.gitign
 
 ## Varios equipos
 
-No hay sincronización automática. Cada persona guarda su respaldo y quien consolida lo abre en Más → Abrir respaldo. Los datos se suman: gana la edición más nueva de cada campo base y se conservan todas las notas, acciones y fotos.
+No hay sincronización automática. Cada persona guarda su respaldo y quien consolida lo abre en Más → Abrir respaldo. Los datos se suman: en los datos del reporte gana la edición más nueva, y se conservan todas las notas, acciones y fotos.
 
 ## Archivos
 
