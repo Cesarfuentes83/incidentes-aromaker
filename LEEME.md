@@ -1,10 +1,10 @@
 # Incidentes Aromaker
 
-App web para reportar y seguir incidentes de **Seguridad, Calidad y Convivencia**. Sin dependencias ni servidor de datos: los incidentes y sus fotos quedan en el navegador de cada equipo (IndexedDB).
+App web para reportar y seguir incidentes de **Seguridad, Calidad y Convivencia**. Sin dependencias ni servidor de datos: los incidentes y sus fotos quedan cifrados en el navegador de cada equipo (IndexedDB).
 
 - **En el celular:** publica esta carpeta en un hosting estático con HTTPS (GitHub Pages), ábrela y elige «Agregar a pantalla de inicio». Funciona también sin conexión.
 - **En el computador:** abre la misma dirección, o `index.html` con doble clic.
-- **Pruebas:** `node tests/pruebas.js`
+- **Pruebas:** `node tests/pruebas.js` y `node tests/cripto.js`
 
 ## Dónde queda cada cosa
 
@@ -16,9 +16,28 @@ App web para reportar y seguir incidentes de **Seguridad, Calidad y Convivencia*
 
 Los incidentes **nunca** se suben a Git: contienen nombres y denuncias. `.gitignore` bloquea respaldos y CSV.
 
-## Varios equipos
+## Usuarios y permisos
 
-No hay sincronización automática. Cada persona guarda su respaldo y quien consolida lo abre en Más → Abrir respaldo. Los datos se suman: en los datos del reporte gana la edición más nueva, y se conservan todas las notas, acciones y fotos.
+| | Administrador | Reportante |
+|---|---|---|
+| Crear reportes y agregar notas | Sí | Sí |
+| Ver incidentes | Todos | Sólo los suyos |
+| Cambiar estado, acciones, editar, eliminar | Sí | No |
+| Informe Excel, respaldo, usuarios | Sí | No |
+
+- Cada incidente se cifra con una llave que sólo abren su autor y los administradores. No es un botón oculto: sin la llave no se puede leer.
+- Las claves no se guardan en ninguna parte. **Si el único administrador olvida la suya, los datos no se recuperan**: conviene tener al menos dos.
+- Quitar a alguien lo saca de la lista, pero no borra lo que ya tiene en su teléfono. Un administrador quitado conserva las llaves.
+- En un reporte sin nombre, el archivo no dice quién lo hizo; quien lo recibe sí ve desde qué contacto llegó.
+
+## Cómo circulan los reportes
+
+No hay sincronización automática.
+
+1. El administrador crea a la persona en Más → Usuarios, le manda el acceso y le da la clave provisoria por otro medio.
+2. La persona reporta y toca «Enviar al administrador» (sale un archivo cifrado).
+3. El administrador abre uno o varios archivos en Más → Recibir reportes, gestiona y, si quiere, toca «Enviar respuesta».
+4. Entre administradores se intercambia el respaldo completo, que también lleva usuarios y eliminaciones.
 
 ## Archivos
 
@@ -26,7 +45,10 @@ No hay sincronización automática. Cada persona guarda su respaldo y quien cons
 |---|---|
 | `js/datos.js` | Categorías, tipos, gravedades y plazos (lo que más se edita) |
 | `js/logica.js` | Vencimientos, filtros, combinación de respaldos, CSV |
-| `js/estado.js` | Guardado en el equipo |
+| `js/cripto.js` | Cuentas, claves y cifrado |
+| `js/estado.js` | Guardado en el equipo, envíos y respaldos |
 | `js/app.js`, `css/estilos.css` | Pantallas |
 
 Los avisos de Ley Karin son referenciales y la app no reemplaza el canal formal de denuncia.
+
+Al publicar cambios, sube el número de versión (`?v=`) en `index.html` y `sw.js`.

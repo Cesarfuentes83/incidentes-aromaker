@@ -4,7 +4,8 @@
   const L = Logica, D = Estado.d, hoy = () => L.iso(new Date()), uid = () => crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
-  const ui = { filtros: { q: '', categoria: '', estado: 'pendientes' }, f: null, revelado: null, hechas: false, csvCon: false };
+  const admin = () => !!D.sesion?.admin, usuarios = () => D.usuarios.filter(u => !u.quitado);
+  const ui = { codigo: '', puerta: '',  filtros: { q: '', categoria: '', estado: 'pendientes' }, f: null, revelado: null, hechas: false, csvCon: false };
 
   const trazo = d => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const IC = {
@@ -24,16 +25,18 @@
   let reloj; const avisar = t => { const a = $('#aviso'); a.textContent = t; a.className = 'visible'; clearTimeout(reloj); reloj = setTimeout(() => a.className = '', 4500); };
   /** Ejecuta algo que guarda; si falla lo dice y no aparenta que quedó guardado. */
   async function guardar(f, ok) { try { await f(); if (ok) avisar(ok); return true; } catch (e) { console.error(e); avisar('No se pudo guardar en este equipo. Libera espacio o guarda un respaldo desde Más.'); return false; } }
+  const leerJson = async a => { try { return JSON.parse(await a.text()); } catch (e) { return null; } };
+  const elegirArchivos = (varios, f) => { const e = document.createElement('input'); e.type = 'file'; e.accept = '.json,application/json'; e.multiple = varios; e.onchange = () => f([...e.files]); e.click(); };
 
   // ---- Hojas ----
   /** Devuelve los datos del formulario, o null si se canceló. */
   function abrirHoja(titulo, cuerpo, boton, peligro) {
     return new Promise(fin => {
       hoja.innerHTML = `<form method="dialog"><h2 id="hoja-titulo">${esc(titulo)}</h2>${cuerpo}<footer><button type="button" class="b2" data-cerrar>Cancelar</button><button class="${peligro ? 'bp' : 'b1'}">${esc(boton)}</button></footer></form>`;
-      let r = null; const f = hoja.querySelector('form');
-      f.onsubmit = () => { r = Object.fromEntries(new FormData(f)); };
-      hoja.querySelector('[data-cerrar]').onclick = () => hoja.close();
-      hoja.onclose = () => fin(r); hoja.showModal();
+      const f = hoja.querySelector('form');
+      f.onsubmit = e => { e.preventDefault(); const r = Object.fromEntries(new FormData(f)); hoja.close(); fin(r); };
+      hoja.querySelector('[data-cerrar]').onclick = () => { hoja.close(); fin(null); };
+      /* El evento de una hoja anterior puede llegar cuando ésta ya está abierta: se ignora. */ hoja.onclose = () => { if (!hoja.open) fin(null); }; if (!hoja.open) hoja.showModal();
     });
   }
   const confirmar = (t, p, b, peligro) => abrirHoja(t, `<p>${esc(p)}</p>`, b, peligro).then(r => r !== null);
@@ -52,8 +55,13 @@
   const cabecera = (t, sub = '') => `<header class="banda"><div class="ancho"><h1>${t}</h1>${sub}</div></header>`;
 
   /* Tras juntar datos de otro equipo, la mezcla completa queda sin copia. */
-  const sinRespaldar = () => D.ajustes.mezclado ? D.incidentes.length : D.incidentes.filter(i => i.editado > (D.ajustes.respaldo || 0)).length;
+  const sinRespaldar = () => D.ajustes.mezclado ? D.incidentes.length : D.incidentes.filter(i => i.tocado > (D.ajustes.respaldo || 0)).length;
+  const porEnviar = () => D.incidentes.filter(i => D.ajustes.porEnviar.includes(i.id));
+  function tarjetaEnvio() {
+    const n = porEnviar().length; return n ? `<section class="aviso-resp">${IC.nube}<div><h2>Falta enviar</h2><p>${plural(n, 'reporte tiene', 'reportes tienen')} novedades que el administrador aún no recibe.</p><button class="b1" data-a="enviar">Enviar al administrador</button></div></section>` : '';
+  }
   function tarjetaRespaldo() {
+    if (!admin()) return tarjetaEnvio();
     const n = sinRespaldar(), desde = D.ajustes.respaldo || Math.min(...D.incidentes.map(i => i.creado));
     if (!n || (D.ajustes.respaldo && Date.now() - desde < 7 * 864e5)) return '';
     return `<section class="aviso-resp">${IC.nube}<div><h2>Respalda en iCloud</h2><p>${plural(n, 'incidente', 'incidentes')} sin copia. Si se pierde este equipo, se pierden.</p><button class="b2" data-a="respaldar">Guardar respaldo</button></div></section>`;
@@ -70,19 +78,19 @@
 
   // ---- Pantallas ----
   function vInicio() {
-    const r = L.resumen(D.incidentes, hoy()), at = L.atencion(D.incidentes, hoy());
+    const r = L.resumen(D.incidentes, hoy()), at = admin() ? L.atencion(D.incidentes, hoy()) : L.filtrar(D.incidentes, { estado: 'pendientes' }, hoy());
     const cifra = (n, t, e, mal) => `<button data-a="ver" data-e="${e}" class="${mal && n ? 'mal' : ''}"><b>${n}</b><span>${t}</span></button>`;
     return `<header class="banda inicio"><div class="ancho"><img src="logo.png" alt="Aromaker" width="150" height="44"><h1>¿Qué pasó?</h1>
       <div class="cats">${Object.entries(CATEGORIAS).map(([k, c]) => `<button data-a="nuevo" data-c="${k}" class="cat"><span class="ico ${k}">${IC[k]}</span><span><b>${c.nombre}</b><small>${c.ayuda}</small></span></button>`).join('')}</div></div></header>
       <div class="ancho cuerpo">${D.borrador ? `<section class="aviso-resp"><div><h2>Reporte sin terminar</h2><p>Quedó guardado un borrador de ${CATEGORIAS[D.borrador.categoria]?.nombre || 'incidente'}.</p><div class="fila"><button class="b1" data-a="seguir">Continuar</button><button class="b2" data-a="descartar">Descartar</button></div></div></section>` : ''}
       ${D.incidentes.length ? `<div class="cifras">${cifra(r.abiertos, 'Pendientes', 'pendientes')}${cifra(r.vencidos, 'Vencidos', 'vencidos', true)}${cifra(r.cerradosMes, 'Cerrados este mes', 'cerrado')}</div>
-      ${tarjetaRespaldo()}<section><h2>Requieren atención</h2>${at.length ? lista(at.slice(0, 5)) : '<p class="vacio">Nada vencido ni de gravedad alta. </p>'}${at.length > 5 ? '<button class="enlace" data-a="ver" data-e="pendientes">Ver todos los pendientes</button>' : ''}</section>${grafico()}`
-      : `<section><h2>Aún no hay incidentes</h2><p>Elige arriba qué quieres reportar. Si ya usas la app en otro equipo, trae sus datos desde un respaldo.</p><button class="b2" data-a="importar">Traer un respaldo</button></section>`}</div>`;
+      ${tarjetaRespaldo()}<section><h2>${admin() ? 'Requieren atención' : 'Mis reportes pendientes'}</h2>${at.length ? lista(at.slice(0, 5)) : `<p class="vacio">${admin() ? 'Nada vencido ni de gravedad alta.' : 'No tienes reportes pendientes.'}</p>`}${at.length > 5 ? '<button class="enlace" data-a="ver" data-e="pendientes">Ver todos los pendientes</button>' : ''}</section>${admin() ? grafico() : ''}`
+      : `<section><h2>Aún no hay incidentes</h2><p>Elige arriba qué quieres reportar. ${admin() ? 'También puedes recibir los reportes que te manden.' : 'Aquí verás sólo los reportes que hagas tú.'}</p><button class="b2" data-a="importar">${admin() ? 'Recibir reportes' : 'Recibir respuesta'}</button></section>`}</div>`;
   }
 
   function vIncidentes() {
     const f = ui.filtros, chip = (k, v, t) => `<button data-a="filtro" data-k="${k}" data-v="${v}" aria-pressed="${f[k] === v}">${t}</button>`;
-    return `${cabecera('Incidentes')}<div class="ancho cuerpo"><input type="search" id="buscar" placeholder="Buscar folio, lugar, lote, cliente" aria-label="Buscar incidentes" value="${esc(f.q)}" autocomplete="off">
+    return `${cabecera(admin() ? 'Incidentes' : 'Mis reportes')}<div class="ancho cuerpo"><input type="search" id="buscar" placeholder="Buscar folio, lugar, lote, cliente" aria-label="Buscar incidentes" value="${esc(f.q)}" autocomplete="off">
       <div class="chips" role="group" aria-label="Estado">${chip('estado', 'pendientes', 'Pendientes')}${chip('estado', 'vencidos', 'Vencidos')}${chip('estado', 'abierto', 'Abiertos')}${chip('estado', 'proceso', 'En proceso')}${chip('estado', 'cerrado', 'Cerrados')}${chip('estado', '', 'Todos')}</div>
       <div class="chips" role="group" aria-label="Categoría">${chip('categoria', '', 'Todas')}${Object.entries(CATEGORIAS).map(([k, c]) => chip('categoria', k, c.nombre)).join('')}</div><div id="resultados">${resultados()}</div></div>`;
   }
@@ -102,7 +110,7 @@
   }
   function accion(a, i, enlace) {
     const oculto = enlace && i.reservado, t = oculto ? 'Acción de un caso reservado' : a.texto;
-    return `<li class="accion"><button class="check" role="checkbox" aria-checked="${a.hecha}" aria-label="${esc(t)}" data-a="marcar" data-i="${esc(i.id)}" data-id="${esc(a.id)}">${a.hecha ? IC.lista : ''}</button><span class="txt"><b class="${a.hecha ? 'tachado' : ''}">${esc(t)}</b><small class="${!a.hecha && a.plazo < hoy() ? 'rojo' : ''}">${esc(oculto ? '' : (a.responsable || 'Sin responsable') + ' · ')}${a.hecha ? 'Terminada' : plazo(a.plazo)}</small>${enlace ? `<a href="#i/${encodeURIComponent(i.id)}">${esc(i.folio)}</a>` : ''}</span>${enlace ? '' : `<button class="redondo" data-a="quitar-accion" data-i="${esc(i.id)}" data-id="${esc(a.id)}" aria-label="Eliminar acción ${esc(a.texto)}">${IC.x}</button>`}</li>`;
+    return `<li class="accion"><button class="check" ${admin() ? '' : 'disabled'} role="checkbox" aria-checked="${a.hecha}" aria-label="${esc(t)}" data-a="marcar" data-i="${esc(i.id)}" data-id="${esc(a.id)}">${a.hecha ? IC.lista : ''}</button><span class="txt"><b class="${a.hecha ? 'tachado' : ''}">${esc(t)}</b><small class="${!a.hecha && a.plazo < hoy() ? 'rojo' : ''}">${esc(oculto ? '' : (a.responsable || 'Sin responsable') + ' · ')}${a.hecha ? 'Terminada' : plazo(a.plazo)}</small>${enlace ? `<a href="#i/${encodeURIComponent(i.id)}">${esc(i.folio)}</a>` : ''}</span>${enlace || !admin() ? '' : `<button class="redondo" data-a="quitar-accion" data-i="${esc(i.id)}" data-id="${esc(a.id)}" aria-label="Eliminar acción ${esc(a.texto)}">${IC.x}</button>`}</li>`;
   }
 
   function vDetalle(id) {
@@ -112,20 +120,21 @@
     if (i.reservado && ui.revelado !== id) return `${cab}<div class="ancho cuerpo"><section><h2>Contenido reservado</h2><p>Revisa que nadie más esté viendo la pantalla. Ábrelo sólo si te corresponde gestionar este caso.</p><button class="b1" data-a="revelar" data-id="${esc(id)}">Mostrar caso</button></section></div>`;
     const dato = (t, v) => v ? `<div><dt>${t}</dt><dd>${esc(v)}</dd></div>` : '', k = L.leyKarin(i) && i.estado !== 'cerrado' ? L.plazosLeyKarin(i) : null, B = `data-id="${esc(id)}"`;
     return `${cab}<div class="ancho cuerpo">
-      <div class="pasos" role="group" aria-label="Estado del incidente">${Object.entries(ESTADOS).map(([e, t]) => `<button data-a="estado" ${B} data-e="${e}" aria-pressed="${i.estado === e}">${t}</button>`).join('')}</div>
+      <div class="pasos" role="group" aria-label="Estado del incidente">${Object.entries(ESTADOS).map(([e, t]) => `<button data-a="estado" ${B} data-e="${e}" aria-pressed="${i.estado === e}" ${admin() ? '' : 'disabled'}>${t}</button>`).join('')}</div>
       <p class="plazo ${L.vencido(i, hoy()) ? 'rojo' : ''}">${i.estado === 'cerrado' ? `Cerrado el ${fecha(i.cerrado)}` : plazo(i.plazo)}${i.responsable ? ` · Responsable: ${esc(i.responsable)}` : ' · Sin responsable'}</p>
       ${k ? `<section class="ley"><h2>Posible caso Ley Karin (Chile)</h2><p>Iniciar la investigación interna o derivar a la Dirección del Trabajo: hasta el <b>${fecha(k.derivar)}</b>. Terminar la investigación: hasta el <b>${fecha(k.concluir)}</b>.</p><small>Fechas referenciales desde el reporte, sin descontar feriados. Esta app no reemplaza el canal formal de denuncia; confirma los plazos con tu asesor legal.</small></section>` : ''}
       <section><h2>Qué pasó</h2><p class="texto">${esc(i.descripcion)}</p>${i.fotos.length ? `<div class="fotos">${i.fotos.map((f, n) => `<button data-a="foto" ${B} data-n="${n}" aria-label="Ampliar foto ${n + 1}"><img src="${esc(f.src)}" alt=""></button>`).join('')}</div>` : ''}
         <dl>${dato('Cuándo', `${fecha(i.fecha)}, ${i.hora}`)}${dato('Dónde', i.lugar)}${dato('Lesionados', i.lesionados ? 'Sí' : '')}${dato('Producto o equipo', i.producto)}${dato('Lote o serie', i.lote)}${dato('Cliente', i.cliente)}${dato('Involucrados o testigos', i.involucrados)}${dato('Qué se hizo en el momento', i.inmediata)}${dato('Reporta', i.reporta || 'Anónimo')}</dl></section>
       ${i.estado === 'cerrado' ? `<section><h2>Cierre</h2><dl>${dato('Causa', i.causa)}${dato('Solución', i.solucion)}</dl></section>` : ''}
-      <section><h2>Acciones</h2>${L.acciones(i).length ? `<ul class="lista">${L.acciones(i).map(a => accion(a, i)).join('')}</ul>` : '<p class="vacio">Sin acciones todavía.</p>'}<button class="b2" data-a="nueva-accion" ${B}>Agregar acción</button></section>
+      <section><h2>Acciones</h2>${L.acciones(i).length ? `<ul class="lista">${L.acciones(i).map(a => accion(a, i)).join('')}</ul>` : '<p class="vacio">Sin acciones todavía.</p>'}${admin() ? `<button class="b2" data-a="nueva-accion" ${B}>Agregar acción</button>` : ''}</section>
       <section><h2>Seguimiento</h2><ol class="historial">${[...i.historial].reverse().map(h => `<li class="${h.nota ? 'nota' : ''}"><p>${esc(h.texto)}</p><small>${momento(h.cuando)}${h.quien ? ` · ${esc(h.quien)}` : ''}</small></li>`).join('')}</ol><button class="b2" data-a="nota" ${B}>Agregar nota</button></section>
-      <div class="fila"><button class="b2" data-a="editar" ${B}>Editar</button><button class="b2" data-a="compartir" ${B}>Compartir</button><button class="b2" data-a="imprimir">Imprimir o PDF</button></div>
-      <button class="enlace rojo" data-a="eliminar" ${B}>Eliminar incidente</button></div>`;
+      ${admin() ? '' : tarjetaEnvio()}${admin() && i.reporta && Estado.conAutor(id) ? `<section><h2>Responder a ${esc(i.reporta)}</h2><p>Le mandas el caso con su estado, notas y acciones para que lo vea en su teléfono.</p><button class="b2" data-a="responder" ${B}>Enviar respuesta</button></section>` : ''}
+      <div class="fila">${admin() ? `<button class="b2" data-a="editar" ${B}>Editar</button>` : ''}<button class="b2" data-a="compartir" ${B}>Compartir</button><button class="b2" data-a="imprimir">Imprimir o PDF</button></div>
+      ${admin() ? `<button class="enlace rojo" data-a="eliminar" ${B}>Eliminar incidente</button>` : ''}</div>`;
   }
 
   // ---- Reporte ----
-  const nuevoF = c => { const d = new Date(); return { categoria: c, tipo: '', gravedad: '', fecha: hoy(), hora: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, descripcion: '', lugar: '', inmediata: '', involucrados: '', responsable: '', producto: '', lote: '', cliente: '', lesionados: false, anonimo: false, reporta: D.ajustes.nombre, fotos: [], fotosBorradas: [] }; };
+  const nuevoF = c => { const d = new Date(); return { categoria: c, tipo: '', gravedad: '', fecha: hoy(), hora: `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, descripcion: '', lugar: '', inmediata: '', involucrados: '', responsable: '', producto: '', lote: '', cliente: '', lesionados: false, anonimo: false, reporta: D.sesion.nombre, fotos: [], fotosBorradas: [] }; };
   function vReportar() {
     const f = ui.f ||= nuevoF('seguridad'), c = CATEGORIAS[f.categoria];
     const radios = (n, l) => l.map(([v, t]) => `<label><input type="radio" name="${n}" value="${esc(v)}" ${f[n] === v ? 'checked' : ''} required><span>${t}</span></label>`).join('');
@@ -143,13 +152,13 @@
       ${f.categoria === 'calidad' ? `${campo('producto', 'Producto o equipo', f.producto, 'maxlength="120"')}<div class="dos">${campo('lote', 'Lote o serie', f.lote, 'maxlength="60"')}${campo('cliente', 'Cliente', f.cliente, 'maxlength="120"')}</div>` : ''}
       ${area('inmediata', '¿Qué se hizo en el momento? (opcional)', f.inmediata, 'maxlength="2000"')}
       ${campo('involucrados', 'Involucrados o testigos (opcional)', f.involucrados, 'maxlength="300"')}
-      ${campo('responsable', 'Responsable del seguimiento (opcional)', f.responsable, 'list="l-personas" maxlength="80"')}
+      ${admin() ? campo('responsable', 'Responsable del seguimiento (opcional)', f.responsable, 'list="l-personas" maxlength="80"') : ''}
       ${f.id ? campo('plazo', 'Plazo para resolver', f.plazo, 'type="date" required') : ''}
       ${f.categoria === 'convivencia' ? `<label class="marca"><input type="checkbox" name="anonimo" ${f.anonimo ? 'checked' : ''}><span>Reportar sin mi nombre</span></label>` : ''}
-      ${f.anonimo && f.categoria === 'convivencia' ? '' : campo('reporta', 'Quién reporta', f.reporta, 'required list="l-personas" maxlength="80"')}
+      ${f.anonimo && f.categoria === 'convivencia' ? '<p class="reserva">Tu nombre no irá en el reporte. Quien reciba el archivo igual sabrá desde qué contacto llegó.</p>' : !admin() ? `<p>Reporta: <b>${esc(D.sesion.nombre)}</b></p>` : campo('reporta', 'Quién reporta', f.reporta, 'required list="l-personas" maxlength="80"')}
       ${listas()}<button class="b1 full">${f.id ? 'Guardar cambios' : 'Enviar reporte'}</button></form>`;
   }
-  let espera; const borrador = () => { if (ui.f.id) return; clearTimeout(espera); espera = setTimeout(() => ui.f && !ui.f.id && guardar(() => Estado.borrador(ui.f)), 500); };
+  let espera; const borrador = () => { if (ui.f.id) return; clearTimeout(espera); espera = setTimeout(() => D.sesion && ui.f && !ui.f.id && guardar(() => Estado.borrador(ui.f)), 500); };
   const finBorrador = () => { clearTimeout(espera); ui.f = null; return guardar(() => Estado.borrador(null)); };
 
   vista.addEventListener('input', e => {
@@ -178,12 +187,13 @@
     });
   }
   const recordar = (l, ...v) => [...new Set([...v.map(x => (x || '').trim()).filter(Boolean), ...l])].slice(0, 40);
-  const evento = (texto, nota) => ({ id: uid(), cuando: Date.now(), quien: D.ajustes.nombre, texto, nota: !!nota });
+  /* En un reporte sin nombre, tampoco se firma lo que su autor agregue después. */
+  const evento = (texto, nota, i) => ({ id: uid(), cuando: Date.now(), quien: i && !i.reporta && !admin() ? '' : D.sesion.nombre, texto, nota: !!nota });
   let enviando = false;
   vista.addEventListener('submit', async e => {
     e.preventDefault(); if (e.target.id !== 'reporte' || enviando) return; enviando = true;
     try {
-      const { anonimo, ...f } = ui.f, ahora = Date.now(), an = f.categoria === 'convivencia' && anonimo;
+      if (ui.f.id && !admin()) return; const { anonimo, ...f } = ui.f; if (!admin()) { f.reporta = D.sesion.nombre; f.responsable = ''; } const ahora = Date.now(), an = f.categoria === 'convivencia' && anonimo;
       for (const k of ['descripcion', 'lugar', 'inmediata', 'involucrados', 'responsable', 'producto', 'lote', 'cliente', 'reporta']) f[k] = (f[k] || '').trim();
       if (!f.descripcion || !f.lugar || (!an && !f.reporta)) return avisar('Completa qué pasó, dónde y quién reporta.');
       if (an) f.reporta = ''; if (f.categoria !== 'seguridad') f.lesionados = false; if (f.categoria !== 'calidad') f.producto = f.lote = f.cliente = '';
@@ -192,23 +202,67 @@
       else i = { ...f, id: uid(), folio: L.folio(f.categoria, hoy()), estado: 'abierto', reportado: hoy(), plazo: L.sumar(hoy(), GRAVEDADES[f.gravedad].dias), reservado: f.categoria === 'convivencia', causa: '', solucion: '', cerrado: null, creado: ahora, editado: ahora, acciones: [], historial: [{ ...evento('Reportó el incidente'), quien: f.reporta }] };
       if (!await guardar(() => Estado.poner(i))) return;
       // Los nombres de un caso de convivencia no pasan a las sugerencias.
-      const priv = f.categoria === 'convivencia'; await guardar(() => Estado.ajustar({ nombre: D.ajustes.nombre || f.reporta, lugares: recordar(D.ajustes.lugares, f.lugar), personas: priv ? D.ajustes.personas : recordar(D.ajustes.personas, f.responsable, f.reporta) }));
+      const priv = f.categoria === 'convivencia'; await guardar(() => Estado.ajustar({ lugares: recordar(D.ajustes.lugares, f.lugar), personas: priv ? D.ajustes.personas : recordar(D.ajustes.personas, f.responsable, f.reporta) }));
       if (v) ui.f = null; else await finBorrador();
-      ui.revelado = i.id; location.replace('#i/' + encodeURIComponent(i.id)); avisar(v ? 'Cambios guardados.' : `Reporte ${i.folio} guardado en este equipo.`); navigator.storage?.persist?.();
+      ui.revelado = i.id; location.replace('#i/' + encodeURIComponent(i.id)); avisar(v ? 'Cambios guardados.' : `Reporte ${i.folio} guardado${admin() ? '' : '. Falta enviarlo al administrador'}.`); navigator.storage?.persist?.();
     } finally { enviando = false; }
   });
 
   // ---- Más ----
   function vMas() {
-    const n = sinRespaldar(), r = D.ajustes.respaldo;
+    const n = sinRespaldar(), r = D.ajustes.respaldo, e = porEnviar().length;
+    const cuenta = `<section><h2>Tu cuenta</h2><p><b>${esc(D.sesion.nombre)}</b> · ${admin() ? 'Administrador' : 'Reportante'}</p><div class="fila"><button class="b2" data-a="clave">Cambiar clave</button><button class="b2" data-a="salir">Cerrar sesión</button></div></section>`;
+    if (!admin()) return `${cabecera('Más')}<div class="ancho cuerpo">${cuenta}
+      <section><h2>Enviar al administrador</h2><p>${e ? `${plural(e, 'reporte', 'reportes')} por enviar.` : 'No hay nada pendiente de envío.'} El archivo va cifrado: sólo un administrador puede leerlo.</p><button class="b1" data-a="enviar" ${D.incidentes.length ? '' : 'disabled'}>${e || !D.incidentes.length ? 'Enviar reportes' : 'Enviar todos de nuevo'}</button></section>
+      <section><h2>Recibir respuesta</h2><p>Abre el archivo que te mandó el administrador para ver en qué va tu reporte.</p><button class="b2" data-a="importar">Abrir archivo</button></section>
+      <section><h2>Este equipo</h2><p>Si lo vas a dejar de usar, quita tu cuenta. Se borran de aquí tus reportes.</p><button class="enlace rojo" data-a="quitar-acceso">Quitar mi cuenta de este equipo</button></section></div>`;
     return `${cabecera('Más')}<div class="ancho cuerpo">
+      <section><h2>Usuarios</h2><p>${plural(usuarios().length, 'persona', 'personas')} con acceso.</p><a class="b1" href="#usuarios">Administrar usuarios</a></section>
+      <section><h2>Recibir reportes</h2><p>Abre los archivos que te mandaron, uno o varios a la vez. También sirve para el respaldo de otro administrador.</p><button class="b2" data-a="importar">Abrir archivos</button></section>
       <section><h2>Respaldo en iCloud</h2><p>${r ? `Último respaldo: ${momento(r)}. ` : 'Aún no hay un respaldo. '}${n ? `${plural(n, 'incidente tiene', 'incidentes tienen')} cambios sin copia.` : D.incidentes.length ? 'Todo está respaldado.' : ''}</p>
-        <button class="b1" data-a="respaldar" ${D.incidentes.length ? '' : 'disabled'}>Guardar respaldo</button><p class="nota-p">En iPhone: «Guardar en Archivos» y luego iCloud Drive. En Mac se descarga; muévelo a iCloud Drive. El archivo incluye las fotos y los casos de Convivencia: guárdalo en una carpeta que no compartas.</p></section>
-      <section><h2>Juntar datos de otro equipo</h2><p>Abre el respaldo de otro teléfono o computador. Se suma a lo que ya tienes, sin duplicar. Lo que allá se eliminó también se borra aquí.</p><button class="b2" data-a="importar">Abrir respaldo</button></section>
-      <section><h2>Informe para Excel</h2><label class="marca"><input type="checkbox" id="csv-con" ${ui.csvCon ? 'checked' : ''}><span>Incluir casos de Convivencia<small>Contiene nombres y relatos reservados.</small></span></label><button class="b2" data-a="csv" ${D.incidentes.length ? '' : 'disabled'}>Descargar informe</button></section>
-      <section><h2>Tu nombre</h2><p>Aparece en los reportes y en el seguimiento: <b>${esc(D.ajustes.nombre || 'sin definir')}</b></p><button class="b2" data-a="nombre">Cambiar nombre</button></section>
-      <section><h2>Tus datos</h2><p>Los incidentes están sólo en este equipo y sin contraseña propia: usa el bloqueo de pantalla. A GitHub sube el código de la app, nunca los incidentes.</p><button class="enlace rojo" data-a="vaciar">Borrar todo en este equipo</button></section></div>`;
+        <button class="b1" data-a="respaldar">Guardar respaldo</button><p class="nota-p">En iPhone: «Guardar en Archivos» y luego iCloud Drive. En Mac se descarga; muévelo a iCloud Drive. Va cifrado e incluye a los usuarios: para recuperarlo necesitas la clave que tenías al guardarlo.</p></section>
+      <section><h2>Informe para Excel</h2><label class="marca"><input type="checkbox" id="csv-con" ${ui.csvCon ? 'checked' : ''}><span>Incluir casos de Convivencia<small>Contiene nombres y relatos reservados. El informe no va cifrado.</small></span></label><button class="b2" data-a="csv" ${D.incidentes.length ? '' : 'disabled'}>Descargar informe</button></section>
+      ${cuenta}<section><h2>Este equipo</h2><p>Los datos se guardan cifrados. A GitHub sube el código de la app, nunca los incidentes ni los usuarios.</p><button class="enlace rojo" data-a="vaciar">Borrar todo en este equipo</button></section></div>`;
   }
+  function vUsuarios() {
+    const l = usuarios().sort((a, b) => (a.rol === 'admin' ? 0 : 1) - (b.rol === 'admin' ? 0 : 1) || a.nombre.localeCompare(b.nombre, 'es')), solo = l.filter(u => u.rol === 'admin').length === 1;
+    return `<header class="banda"><div class="ancho"><a class="volver" href="#mas">${IC.volver} Más</a><h1>Usuarios</h1></div></header><div class="ancho cuerpo">
+      ${solo ? '<section class="aviso-resp"><div><h2>Agrega otro administrador</h2><p>Si olvidas tu clave y eres el único, nadie podrá abrir los incidentes. No hay forma de recuperarla.</p></div></section>' : ''}
+      <button class="b1 full" data-a="agregar-usuarios">Agregar personas</button>
+      <section><ul class="lista">${l.map(u => `<li><button class="usuario" data-a="usuario" data-id="${esc(u.id)}"><span class="txt"><b>${esc(u.nombre)}${u.id === D.sesion.id ? ' (tú)' : ''}</b><small>${u.rol === 'admin' ? 'Administrador: ve y gestiona todo' : 'Reportante: crea y ve sólo lo suyo'}</small></span></button></li>`).join('')}</ul></section></div>`;
+  }
+
+  // ---- Ingreso ----
+  /* En iPhone, Safari y la app instalada guardan por separado: el acceso hay que pegarlo en la instalada. */
+  const enSafari = () => navigator.standalone === false && /iPhone|iPad/.test(navigator.userAgent);
+  function vPuerta() {
+    const us = usuarios(), marco = (t, c) => `<header class="banda inicio"><div class="ancho"><img src="logo.png" alt="Aromaker" width="150" height="44"><h1>${t}</h1></div></header><div class="ancho cuerpo">${c}</div>`;
+    const instalar = enSafari() ? `<section class="aviso-resp"><div><h2>Primero instala la app</h2><p>Toca Compartir → «Agregar a pantalla de inicio». Ábrela desde el ícono y pega ahí el mensaje con tu acceso.</p>${ui.codigo ? '<button class="b2" data-a="copiar-codigo">Copiar mi acceso</button>' : ''}</div></section>` : '';
+    const pegar = `<form id="f-codigo" class="hueco">${area('codigo', 'Pega el mensaje con tu acceso', ui.codigo, 'required autocapitalize="off" spellcheck="false"')}<button class="b1 full">Agregar mi acceso</button></form>`;
+    if (!Cripto.disponible) return marco('No se puede abrir', '<section><p>Este navegador no permite cifrar los datos. Abre la app desde su dirección https en Safari o Chrome actualizado.</p></section>');
+    if (!us.length && ui.puerta !== 'admin') return marco('Incidentes Aromaker', `${instalar}<section>${pegar}</section><section><h2>¿Eres el administrador?</h2><p>Configura la app una sola vez. Después creas el acceso de las demás personas.</p><div class="fila"><button class="b2" data-a="puerta" data-v="admin">Configurar la app</button><button class="b2" data-a="restaurar">Traer un respaldo</button></div></section>`);
+    if (!us.length) return marco('Crea tu cuenta', `<form id="f-admin" class="hueco">${campo('nombre', 'Tu nombre', '', 'required maxlength="80"')}${campo('clave', 'Clave (10 caracteres o más)', '', 'type="password" required minlength="10" autocomplete="new-password"')}${campo('clave2', 'Repite la clave', '', 'type="password" required autocomplete="new-password"')}<p class="reserva">Guárdala en un lugar seguro. Si se pierde y no hay otro administrador, los incidentes no se pueden recuperar.</p><button class="b1 full">Crear cuenta de administrador</button><button type="button" class="enlace" data-a="puerta" data-v="">Volver</button></form>`);
+    return marco('Ingresar', `<form id="f-entrar" class="hueco"><label class="campo"><span>Persona</span><select name="persona">${us.map(u => `<option value="${esc(u.id)}" ${u.id === ui.ultimo ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}</select></label>${campo('clave', 'Clave', '', 'type="password" required autocomplete="current-password"')}<button class="b1 full">Entrar</button></form>
+      <details ${ui.codigo ? 'open' : ''}><summary>Agregar otra persona o una clave nueva</summary>${pegar}</details><details><summary>¿Olvidaste tu clave?</summary><p>Pide a un administrador que te genere una nueva: no pierdes tus reportes. Te mandará un mensaje para pegar aquí.</p><button class="enlace rojo" data-a="borrar-equipo">Borrar todo en este equipo</button></details>`);
+  }
+  /** Bloquea el botón mientras se calculan las llaves, que tarda a propósito. */
+  async function ocupado(f, texto, hacer) { const b = f.querySelector('button.full'), t = b.textContent; if (b.disabled) return; b.disabled = true; b.textContent = texto; try { return await hacer(); } catch (e) { console.error(e); avisar('No se pudo completar. Inténtalo de nuevo.'); } finally { b.disabled = false; b.textContent = t; } }
+  async function pedirClave(titulo, aviso) {
+    const min = admin() ? 10 : 6, r = await abrirHoja(titulo, `<p>${aviso}</p>${campo('clave', `Clave nueva (${min} caracteres o más)`, '', `type="password" required minlength="${min}" autocomplete="new-password"`)}${campo('clave2', 'Repítela', '', 'type="password" required autocomplete="new-password"')}`, 'Guardar clave');
+    if (!r) return false; if (r.clave !== r.clave2) { avisar('Las claves no coinciden.'); return pedirClave(titulo, aviso); } return guardar(() => Estado.cambiarClave(r.clave), 'Clave guardada.');
+  }
+  async function alEntrar() {
+    ui.puerta = ui.codigo = ''; ui.ultimo = D.sesion.id; ui.f = null; ui.revelado = null; ui.filtros = { q: '', categoria: '', estado: 'pendientes' };
+    if (location.hash !== '#inicio') history.replaceState(null, '', '#inicio'); pintar(); scrollTo(0, 0);
+    if (D.usuarios.find(u => u.id === D.sesion.id)?.temporal && !await pedirClave('Crea tu propia clave', 'La que usaste es provisoria y la conoce el administrador.')) { cerrarSesion(); avisar('Debes crear tu clave para continuar.'); }
+  }
+  function cerrarSesion() { clearTimeout(espera); if (hoja.open) hoja.close(); hoja.innerHTML = ''; ui.f = null; ui.revelado = null; Estado.salir(); history.replaceState(null, '', '#inicio'); pintar(); }
+  vista.addEventListener('submit', e => {
+    const f = e.target, v = Object.fromEntries(new FormData(f));
+    if (f.id === 'f-codigo') { e.preventDefault(); const a = Cripto.leerCodigo(v.codigo); if (!a) return avisar('Ese texto no contiene un acceso válido. Copia el mensaje completo.'); guardar(async () => { const r = await Estado.agregarAcceso(a); if (r === 'otra') return avisar('Este equipo ya tiene cuentas de otra organización.'); ui.codigo = ''; ui.ultimo = a.u.id; pintar(); avisar(`Listo, ${a.u.nombre}. Escribe la clave que te dieron.`); }); }
+    if (f.id === 'f-entrar') { e.preventDefault(); ocupado(f, 'Abriendo…', async () => { if (await Estado.entrar(v.persona, v.clave)) await alEntrar(); else { avisar('La clave no corresponde a esa persona.'); f.clave.select(); } }); }
+    if (f.id === 'f-admin') { e.preventDefault(); if (v.clave !== v.clave2) return avisar('Las claves no coinciden.'); if (!v.nombre.trim()) return avisar('Escribe tu nombre.'); ocupado(f, 'Creando…', async () => { await Estado.configurar(v.nombre.trim(), v.clave); await alEntrar(); navigator.storage?.persist?.(); }); }
+  });
   function descargar(nombre, texto, tipo) { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([texto], { type: tipo })); a.href = u; a.download = nombre; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 10000); }
   /** En el celular abre el menú de compartir (iPhone: Guardar en Archivos → iCloud Drive); si no se puede, descarga. */
   async function entregar(nombre, texto, tipo) {
@@ -219,13 +273,45 @@
     descargar(nombre, texto, tipo); return 'descargado';
   }
   const inc = b => D.incidentes.find(i => i.id === (b.dataset.i || b.dataset.id));
-  const cambiar = (i, x, texto, ok) => guardar(() => Estado.poner({ ...i, ...x, editado: Date.now(), historial: texto ? [...i.historial, evento(texto)] : i.historial }), ok).then(r => { pintar(); return r; });
+  const cambiar = (i, x, texto, ok) => guardar(() => Estado.poner({ ...i, ...x, editado: x.acciones ? i.editado : Date.now(), historial: texto ? [...i.historial, evento(texto)] : i.historial }), ok).then(r => { pintar(); return r; });
 
   const A = {
     async nuevo(b) {
       if (D.borrador && !await confirmar('Tienes un reporte sin terminar', 'Si empiezas uno nuevo, se borra el borrador anterior.', 'Empezar nuevo')) return;
       await finBorrador(); ui.f = nuevoF(b.dataset.c || 'seguridad'); location.hash = 'reportar'; if (ui.vista === 'reportar') pintar();
     },
+    puerta(b) { ui.puerta = b.dataset.v; pintar(); },
+    async 'copiar-codigo'() { try { await navigator.clipboard.writeText(ui.codigo); avisar('Acceso copiado.'); } catch (e) { avisar('No se pudo copiar. Vuelve al mensaje y cópialo desde ahí.'); } },
+    restaurar() { elegirArchivos(false, async ([a]) => { if (await guardar(async () => { if (!await Estado.restaurar(await leerJson(a))) { avisar('Ese archivo no es un respaldo completo de administrador.'); return; } pintar(); avisar('Respaldo listo. Entra con tu clave.'); })) return; }); },
+    async 'borrar-equipo'() { const r = await abrirHoja('Borrar todo en este equipo', `<p>Se borran los incidentes y las cuentas de todas las personas de este equipo. Sólo se recuperan desde un respaldo.</p>${campo('ok', 'Escribe BORRAR para confirmar', '', 'required pattern="BORRAR" autocapitalize="characters"')}`, 'Borrar todo', true); if (r) { await guardar(() => Estado.vaciar(), 'Datos borrados.'); pintar(); } },
+    salir() { cerrarSesion(); }, clave() { pedirClave('Cambiar clave', admin() ? 'Los respaldos ya guardados se siguen abriendo con la clave anterior.' : 'Cambia sólo en este equipo.'); },
+    async 'quitar-acceso'() { const n = porEnviar().length; if (await confirmar('Quitar mi cuenta', `${n ? `Tienes ${plural(n, 'reporte', 'reportes')} sin enviar que se perderán. ` : ''}Se borran de este equipo tu acceso y tus reportes.`, 'Quitar', true)) { await guardar(() => Estado.quitarAcceso(), 'Cuenta quitada de este equipo.'); cerrarSesion(); } },
+    async 'agregar-usuarios'() {
+      const r = await abrirHoja('Agregar personas', `${area('nombres', 'Nombres, uno por línea', '', 'required maxlength="4000" placeholder="Nombre Apellido"')}<label class="campo"><span>Permiso</span><select name="rol"><option value="">Reportante: crea y ve sólo lo suyo</option><option value="admin">Administrador: ve y gestiona todo, incluida Convivencia</option></select></label>`, 'Crear accesos'); if (!r) return;
+      const ya = new Set(usuarios().map(u => L.norm(u.nombre))), pedidos = r.nombres.split('\n').map(x => x.trim().replace(/\s+/g, ' ').slice(0, 80)).filter(Boolean), n = pedidos.filter(x => !ya.has(L.norm(x)) && ya.add(L.norm(x))), rep = pedidos.length - n.length;
+      if (!n.length) return avisar('Esas personas ya tienen acceso.'); avisar(`Creando ${plural(n.length, 'acceso', 'accesos')}…`);
+      await guardar(() => Estado.crearUsuarios(n, !!r.rol), `${plural(n.length, 'acceso creado', 'accesos creados')}. ${rep ? `${plural(rep, 'nombre repetido se omitió', 'nombres repetidos se omitieron')}.` : 'Toca cada nombre para enviárselo.'}`); pintar();
+    },
+    async usuario(b) {
+      const u = D.usuarios.find(x => x.id === b.dataset.id), yo = u.id === D.sesion.id, k = await Estado.verInicial(u).catch(() => null), D1 = `data-id="${esc(u.id)}"`;
+      hoja.innerHTML = `<h2 id="hoja-titulo">${esc(u.nombre)}</h2><p>${u.rol === 'admin' ? 'Administrador' : 'Reportante'}</p>${yo ? '<p>Es tu cuenta. Cambia tu clave desde Más.</p>' : `${k ? `<p>1. Mándale su acceso. 2. Dale la clave provisoria por otro medio, idealmente en persona.</p><p class="provisoria">${esc(k)}</p>` : ''}<div class="pila-b">${k ? `<button class="b1" data-a="mandar-acceso" ${D1}>Enviar acceso</button>` : ''}<button class="b2" data-a="reponer" ${D1}>Generar clave nueva</button><button class="enlace rojo" data-a="quitar-usuario" ${D1}>Quitar usuario</button></div>`}<footer><button class="b2" data-cerrar>Cerrar</button></footer>`;
+      hoja.querySelector('[data-cerrar]').onclick = () => hoja.close(); hoja.onclose = null; if (!hoja.open) hoja.showModal();
+    },
+    async 'mandar-acceso'(b) {
+      const u = D.usuarios.find(x => x.id === b.dataset.id), dir = location.origin + location.pathname, t = `Hola ${u.nombre}. Este es tu acceso a Incidentes Aromaker:\n${dir}#acceso=${Cripto.codigo(D.org, u)}\n\nEn iPhone: abre el enlace en Safari, agrega la app a la pantalla de inicio, ábrela desde el ícono y pega este mensaje completo. La clave te la doy aparte.`;
+      if (navigator.share) { try { await navigator.share({ text: t }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+      try { await navigator.clipboard.writeText(t); hoja.close(); avisar('Mensaje copiado. Pégalo en WhatsApp o correo.'); } catch (e) { avisar('Este navegador no permitió copiar el acceso.'); }
+    },
+    async reponer(b) { const u = D.usuarios.find(x => x.id === b.dataset.id); hoja.close(); if (!await confirmar('Generar clave nueva', `${u.nombre} tendrá que pegar el nuevo acceso en su teléfono y usar la clave nueva. No pierde sus reportes.`, 'Generar')) return; if (await guardar(() => Estado.reponer(u.id))) A.usuario(b); },
+    async 'quitar-usuario'(b) {
+      const u = D.usuarios.find(x => x.id === b.dataset.id); hoja.close();
+      if (await confirmar(`Quitar a ${u.nombre}`, u.rol === 'admin' ? 'Deja de aparecer en la lista, pero su teléfono y sus respaldos conservan las llaves: podría seguir leyendo los archivos que reciba. No le mandes más archivos y borra la app de su equipo.' : 'Deja de aparecer en la lista. En su teléfono sigue viendo sus propios reportes hasta que se borre la app de ahí.', 'Quitar', true)) { await guardar(() => Estado.quitarUsuario(u.id), 'Usuario quitado.'); pintar(); }
+    },
+    async enviar() {
+      const ids = (porEnviar().length ? porEnviar() : D.incidentes).map(i => i.id), r = await entregar(`reportes-${hoy()}-${Date.now().toString(36).slice(-5)}.json`, Estado.envio(ids), 'application/json'); if (!r) return avisar('No se envió. Los reportes siguen guardados.');
+      await guardar(() => Estado.ajustar({ porEnviar: [] }), r === 'compartido' ? 'Archivo entregado.' : 'Archivo descargado. Mándaselo al administrador.'); pintar();
+    },
+    async responder(b) { const i = inc(b); if (!await confirmar('Enviar respuesta', `${i.reporta} verá el caso completo, con todas las notas y acciones que hayas agregado.`, 'Continuar')) return; const r = await entregar(`respuesta-${i.folio}.json`, Estado.envio([i.id]), 'application/json'); if (r === 'descargado') avisar(`Archivo descargado. Mándaselo a ${i.reporta}.`); },
     reportar() { if (ui.vista === 'reportar') return; ui.f = D.borrador ? D.borrador : nuevoF('seguridad'); location.hash = 'reportar'; },
     seguir() { ui.f = D.borrador; location.hash = 'reportar'; },
     async descartar() { if (await confirmar('Descartar borrador', 'Se borra el reporte sin terminar.', 'Descartar', true)) { await finBorrador(); pintar(); } },
@@ -251,7 +337,7 @@
     },
     marcar(b) { const i = inc(b), a = i.acciones.find(x => x.id === b.dataset.id); cambiar(i, { acciones: i.acciones.map(x => x === a ? { ...a, hecha: !a.hecha, mod: Date.now() } : x) }, `${a.hecha ? 'Reabrió' : 'Terminó'} la acción: ${a.texto}`); },
     async 'quitar-accion'(b) { const i = inc(b), a = i.acciones.find(x => x.id === b.dataset.id); if (await confirmar('Eliminar acción', a.texto, 'Eliminar', true)) cambiar(i, { acciones: i.acciones.map(x => x === a ? { ...a, borrada: true, mod: Date.now() } : x) }, `Eliminó la acción: ${a.texto}`); },
-    async nota(b) { const i = inc(b), r = await abrirHoja('Agregar nota', area('texto', 'Avance o comentario', '', 'required maxlength="2000"'), 'Agregar'); if (r?.texto.trim()) guardar(() => Estado.poner({ ...i, editado: Date.now(), historial: [...i.historial, evento(r.texto.trim(), true)] })).then(pintar); },
+    async nota(b) { const i = inc(b), r = await abrirHoja('Agregar nota', area('texto', 'Avance o comentario', '', 'required maxlength="2000"'), 'Agregar'); if (r?.texto.trim()) guardar(() => Estado.poner({ ...i, historial: [...i.historial, evento(r.texto.trim(), true, i)] })).then(pintar); },
     foto(b) { const f = inc(b).fotos[+b.dataset.n]; hoja.innerHTML = `<h2 id="hoja-titulo" class="sr">Foto</h2><img class="grande" src="${esc(f.src)}" alt="Foto del incidente"><footer><button class="b2">Cerrar</button></footer>`; hoja.querySelector('button').onclick = () => hoja.close(); hoja.onclose = null; hoja.showModal(); },
     async compartir(b) {
       const i = inc(b), t = i.reservado ? `Aromaker · ${i.folio}\nCaso reservado de Convivencia. Estado: ${ESTADOS[i.estado]}. ${i.estado === 'cerrado' ? '' : plazo(i.plazo)}`
@@ -262,36 +348,45 @@
     imprimir() { print(); },
     async eliminar(b) { const i = inc(b); if (await confirmar(`Eliminar ${i.folio}`, 'Se borra con sus fotos y seguimiento. También desaparecerá de los equipos que abran tu próximo respaldo. No se puede deshacer.', 'Eliminar', true) && await guardar(() => Estado.eliminar(i.id), 'Incidente eliminado.')) location.replace('#incidentes'); },
     async respaldar() {
-      const t = Date.now(), r = await entregar(`incidentes-respaldo-${hoy()}.json`, Estado.respaldo(), 'application/json');
+      const t = Date.now(), r = await entregar(`incidentes-respaldo-${hoy()}.json`, await Estado.respaldo(), 'application/json');
       if (!r) return avisar('No se guardó el respaldo.');
       await guardar(() => Estado.ajustar({ respaldo: t, mezclado: false }), r === 'compartido' ? 'Respaldo entregado.' : 'Respaldo descargado. Muévelo a iCloud Drive.'); pintar();
     },
     importar() {
-      const e = document.createElement('input'); e.type = 'file'; e.accept = '.json,application/json';
-      e.onchange = async () => {
-        let r = null; try { r = L.leerRespaldo(JSON.parse(await e.files[0].text())); } catch (x) { /* se avisa abajo */ }
-        if (!r) return avisar('Ese archivo no es un respaldo de esta app. Tus datos no cambiaron.');
-        const c = L.combinar(D, r), menos = D.incidentes.filter(i => c.eliminados[i.id]).length;
-        if (!await confirmar('Juntar respaldo', `${plural(c.nuevos, 'incidente nuevo', 'incidentes nuevos')} y ${plural(c.actualizados, 'actualizado', 'actualizados')}.${menos ? ` ${plural(menos, 'se borrará', 'se borrarán')} porque se eliminó en el otro equipo.` : ''}${r.descartados ? ` ${plural(r.descartados, 'registro dañado se omite', 'registros dañados se omiten')}.` : ''}`, 'Juntar')) return;
-        await guardar(async () => { await Estado.reemplazar(c.incidentes, c.eliminados); await Estado.ajustar({ mezclado: true }); }, 'Datos combinados.'); pintar();
-      };
-      e.click();
+      elegirArchivos(true, async archivos => {
+        const js = await Promise.all(archivos.map(leerJson)), sirven = [], t = { nuevos: 0, actualizados: 0, menos: 0, ilegibles: 0 }; let mal = '';
+        for (const j of js) { const r = await Estado.revisar(j); if (typeof r === 'string') { mal = r; continue; } sirven.push(j); for (const k in t) t[k] += r[k]; }
+        if (!sirven.length) return avisar(mal || 'No se pudo leer el archivo.');
+        const malos = js.length - sirven.length, p = [`${plural(t.nuevos, 'incidente nuevo', 'incidentes nuevos')} y ${plural(t.actualizados, 'actualizado', 'actualizados')}.`];
+        if (t.menos) p.push(`${plural(t.menos, 'se borrará', 'se borrarán')} porque otro administrador lo eliminó.`); if (t.ilegibles) p.push(`${plural(t.ilegibles, 'registro se omite', 'registros se omiten')}: no tienes permiso para leerlo o está dañado.`); if (malos) p.push(`${plural(malos, 'archivo no sirve', 'archivos no sirven')}: ${mal}`);
+        if (!t.nuevos && !t.actualizados && !t.menos) return avisar(t.ilegibles || malos ? p.slice(1).join(' ') : 'Ya tenías todo lo que trae el archivo.');
+        if (!await confirmar(admin() ? 'Recibir reportes' : 'Recibir respuesta', p.join(' '), 'Recibir')) return;
+        await guardar(async () => { for (const j of sirven) await Estado.aplicar(await Estado.revisar(j)); if (admin()) await Estado.ajustar({ mezclado: true }); }, 'Listo, recibido.'); pintar();
+      });
     },
     csv() { const l = L.filtrar(D.incidentes, {}, hoy()).filter(i => ui.csvCon || !i.reservado); if (!l.length) return avisar('No hay incidentes para el informe. Los de Convivencia están excluidos.'); entregar(`incidentes-aromaker-${hoy()}.csv`, L.csv(l, hoy()), 'text/csv'); },
-    async nombre() { const r = await abrirHoja('Tu nombre', campo('nombre', 'Nombre', D.ajustes.nombre, 'required maxlength="80"'), 'Guardar'); if (r?.nombre.trim()) { await guardar(() => Estado.ajustar({ nombre: r.nombre.trim() })); pintar(); } },
-    async vaciar() { if (await confirmar('Borrar todo en este equipo', `Se borran ${plural(D.incidentes.length, 'incidente', 'incidentes')}, fotos y ajustes. Sólo podrás recuperarlos desde un respaldo.`, 'Borrar todo', true)) { await guardar(() => Estado.vaciar(), 'Datos borrados.'); ui.f = null; location.hash = 'inicio'; } }
+    async vaciar() { if (await confirmar('Borrar todo en este equipo', `Se borran ${plural(D.incidentes.length, 'incidente', 'incidentes')}, las cuentas de este equipo y los ajustes. Sólo podrás recuperarlos desde un respaldo.`, 'Borrar todo', true)) { await guardar(() => Estado.vaciar(), 'Datos borrados.'); cerrarSesion(); } }
   };
-  document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a](b); });
+  /* Permisos: se revisan al ejecutar, no sólo al mostrar el botón. */
+  const SIN_SESION = ['puerta', 'copiar-codigo', 'restaurar', 'borrar-equipo'], SOLO_ADMIN = ['editar', 'estado', 'nueva-accion', 'marcar', 'quitar-accion', 'eliminar', 'csv', 'respaldar', 'vaciar', 'agregar-usuarios', 'usuario', 'mandar-acceso', 'reponer', 'quitar-usuario', 'responder'];
+  const puede = a => SIN_SESION.includes(a) || (!!D.sesion && (admin() || !SOLO_ADMIN.includes(a)));
+  document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && puede(b.dataset.a)) A[b.dataset.a](b); });
 
   // ---- Navegación ----
-  const VISTAS = { inicio: ['Inicio', vInicio], incidentes: ['Incidentes', vIncidentes], reportar: ['Reportar', vReportar], acciones: ['Acciones', vAcciones], mas: ['Más', vMas] };
+  const VISTAS = { inicio: ['Inicio', vInicio], incidentes: ['Incidentes', vIncidentes], reportar: ['Reportar', vReportar], acciones: ['Acciones', vAcciones], mas: ['Más', vMas], usuarios: ['Usuarios', vUsuarios] };
+  const enNav = k => k !== 'usuarios' && (admin() || k !== 'acciones');
   function pintar() {
-    const [v, id] = location.hash.slice(1).split('/'); ui.vista = v === 'i' ? 'i' : VISTAS[v] ? v : 'inicio';
-    const activa = ui.vista === 'i' ? 'incidentes' : ui.vista; nav.hidden = ui.vista === 'reportar';
-    nav.innerHTML = Object.entries(VISTAS).map(([k, [t]]) => k === 'reportar' ? `<button class="mas" data-a="reportar" ${activa === k ? 'aria-current="page"' : ''}><i>${IC[k]}</i><span>${t}</span></button>` : `<a href="#${k}" ${activa === k ? 'aria-current="page"' : ''}>${IC[k]}<span>${t}</span></a>`).join('');
+    if (!D.sesion) { ui.vista = 'puerta'; nav.hidden = true; nav.innerHTML = ''; vista.innerHTML = vPuerta(); return; }
+    const [v, id] = location.hash.slice(1).split('/'); ui.vista = v === 'i' ? 'i' : VISTAS[v] && (admin() || !['usuarios', 'acciones'].includes(v)) ? v : 'inicio';
+    const activa = ui.vista === 'i' ? 'incidentes' : ui.vista === 'usuarios' ? 'mas' : ui.vista; nav.hidden = ui.vista === 'reportar';
+    nav.innerHTML = Object.entries(VISTAS).filter(([k]) => enNav(k)).map(([k, [t]]) => k === 'reportar' ? `<button class="mas" data-a="reportar" ${activa === k ? 'aria-current="page"' : ''}><i>${IC[k]}</i><span>${t}</span></button>` : `<a href="#${k}" ${activa === k ? 'aria-current="page"' : ''}>${IC[k]}<span>${k === 'incidentes' && !admin() ? 'Mis reportes' : t}</span></a>`).join('');
     vista.innerHTML = ui.vista === 'i' ? vDetalle(decodeURIComponent(id || '')) : VISTAS[ui.vista][1]();
   }
+  /* Un enlace de acceso abre la puerta con el código puesto y lo quita de la dirección. */
+  function tomarCodigo() { if (!location.hash.startsWith('#acceso=')) return false; ui.codigo = decodeURIComponent(location.hash.slice(8)); history.replaceState(null, '', '#inicio'); return true; }
   addEventListener('hashchange', () => {
+    if (tomarCodigo()) { if (D.sesion) avisar('Cierra tu sesión para agregar otro acceso.'); pintar(); return; }
+    if (!D.sesion) return;
     if (hoja.open) hoja.close();
     const [v, id] = location.hash.slice(1).split('/');
     if (v !== 'i' || decodeURIComponent(id || '') !== ui.revelado) ui.revelado = null;
@@ -301,9 +396,10 @@
   });
   /* Al volver a la app: oculta el caso reservado y relee por si otra pestaña cambió algo. */
   document.addEventListener('visibilitychange', async () => {
-    if (document.hidden) { if (ui.revelado && ui.vista === 'i' && !hoja.open) { ui.revelado = null; pintar(); } return; }
+    if (document.hidden) { ui.oculto = Date.now(); if (ui.f && !ui.f.id && D.sesion && D.borrador) { clearTimeout(espera); guardar(() => Estado.borrador(ui.f)); } if (ui.revelado && ui.vista === 'i' && !hoja.open) { ui.revelado = null; pintar(); } return; }
+    if (!D.sesion) return; if (Date.now() - ui.oculto > 5 * 60000) { cerrarSesion(); return avisar('Sesión cerrada por seguridad.'); }
     if (ui.vista === 'reportar' || hoja.open) return; try { await Estado.cargar(); pintar(); } catch (e) { console.error(e); }
   });
-  Estado.cargar().then(() => { if (location.hash === '#reportar') ui.f = D.borrador; pintar(); }).catch(e => { console.error(e); vista.innerHTML = `${cabecera('Incidentes')}<div class="ancho cuerpo"><section><h2>No se pudo abrir el almacenamiento</h2><p>Sal del modo privado del navegador y vuelve a abrir la app.</p></section></div>`; });
+  tomarCodigo(); Estado.iniciar().then(pintar).catch(e => { console.error(e); vista.innerHTML = `${cabecera('Incidentes')}<div class="ancho cuerpo"><section><h2>No se pudo abrir el almacenamiento</h2><p>Sal del modo privado del navegador y vuelve a abrir la app.</p></section></div>`; });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(console.error);
 })();

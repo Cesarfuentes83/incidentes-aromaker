@@ -52,21 +52,26 @@ const Logica = (() => {
   /** Campos: gana la edición más nueva. Historial, acciones y fotos: se suman. */
   function fusionar(a, b) {
     const fotosBorradas = [...new Set([...a.fotosBorradas, ...b.fotosBorradas])];
-    return { ...ultimo(a, b, 'editado'), fotosBorradas,
+    return { ...ultimo(a, b, 'editado'), fotosBorradas, tocado: Math.max(a.tocado || 0, b.tocado || 0),
       fotos: unir(a.fotos, b.fotos, 'mod').filter(f => !fotosBorradas.includes(f.id)),
       acciones: unir(a.acciones, b.acciones, 'mod'),
       historial: unir(a.historial, b.historial, 'cuando').sort((x, y) => x.cuando - y.cuando) };
   }
-  function combinar(actual, otro) {
+  /** Lo que manda un reportante sobre un caso ya recibido: sólo se agregan sus notas. No puede cambiar estado, datos ni acciones. */
+  function sumarNotas(a, b) { const ids = new Set(a.historial.map(h => h.id)), n = b.historial.filter(h => h.nota && !ids.has(h.id)); return n.length ? { ...a, tocado: Math.max(a.tocado, b.tocado), historial: [...a.historial, ...n].sort((x, y) => x.cuando - y.cuando) } : a; }
+  /** Un reporte que llega por primera vez entra abierto y sin acciones, diga lo que diga el archivo. */
+  const comoNuevo = i => ({ ...i, estado: 'abierto', cerrado: null, causa: '', solucion: '', acciones: [], plazo: sumar(i.reportado, GRAVEDADES[i.gravedad].dias) });
+  /** modo 'todo': entre administradores. modo 'notas': lo que llega de un reportante. */
+  function combinar(actual, otro, modo = 'todo') {
     const eliminados = { ...actual.eliminados, ...otro.eliminados }, m = new Map(actual.incidentes.map(i => [i.id, i]));
-    let nuevos = 0, actualizados = 0;
+    let nuevos = 0, actualizados = 0; const cambiados = new Set();
     for (const i of otro.incidentes) {
       if (eliminados[i.id]) continue;
-      if (!m.has(i.id)) { m.set(i.id, i); nuevos++; continue; }
-      const f = fusionar(m.get(i.id), i);
-      if (JSON.stringify(f) !== JSON.stringify(m.get(i.id))) { m.set(i.id, f); actualizados++; }
+      if (!m.has(i.id)) { m.set(i.id, i); nuevos++; cambiados.add(i.id); continue; }
+      const f = (modo === 'todo' ? fusionar : sumarNotas)(m.get(i.id), i);
+      if (JSON.stringify(f) !== JSON.stringify(m.get(i.id))) { m.set(i.id, f); actualizados++; cambiados.add(i.id); }
     }
-    return { incidentes: [...m.values()].filter(i => !eliminados[i.id]), eliminados, nuevos, actualizados };
+    return { incidentes: [...m.values()].filter(i => !eliminados[i.id]), eliminados, nuevos, actualizados, cambiados: [...cambiados] };
   }
 
   /** Revisa un incidente leído de un archivo. Devuelve null si no se puede usar. */
@@ -79,7 +84,7 @@ const Logica = (() => {
       fecha: i.fecha, hora: /^\d\d:\d\d$/.test(i.hora) ? i.hora : '00:00', reportado, plazo: esFecha(i.plazo) ? i.plazo : sumar(reportado, GRAVEDADES[i.gravedad].dias),
       descripcion: t(i.descripcion), lugar: t(i.lugar), inmediata: t(i.inmediata), involucrados: t(i.involucrados), responsable: t(i.responsable), reporta: t(i.reporta),
       producto: t(i.producto), lote: t(i.lote), cliente: t(i.cliente), lesionados: i.lesionados === true, reservado: i.categoria === 'convivencia' || i.reservado === true,
-      causa: t(i.causa), solucion: t(i.solucion), cerrado: i.estado === 'cerrado' ? (esFecha(i.cerrado) ? i.cerrado : reportado) : null, creado: n(i.creado), editado: n(i.editado),
+      causa: t(i.causa), solucion: t(i.solucion), cerrado: i.estado === 'cerrado' ? (esFecha(i.cerrado) ? i.cerrado : reportado) : null, creado: n(i.creado), editado: n(i.editado), tocado: n(i.tocado) || n(i.editado),
       fotos: l(i.fotos).filter(f => /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(f.src)).map(f => ({ id: f.id, src: f.src, mod: n(f.mod) })),
       fotosBorradas: (Array.isArray(i.fotosBorradas) ? i.fotosBorradas : []).filter(x => typeof x === 'string'),
       acciones: l(i.acciones).map(a => ({ id: a.id, texto: t(a.texto), responsable: t(a.responsable), plazo: esFecha(a.plazo) ? a.plazo : reportado, hecha: a.hecha === true, borrada: a.borrada === true, mod: n(a.mod) })),
@@ -99,6 +104,6 @@ const Logica = (() => {
       acciones(i).map(a => `${a.hecha ? '[lista]' : '[pendiente]'} ${a.texto} (${a.responsable || 'sin responsable'}, ${a.plazo})`).join(' | '), i.fotos.length]);
     return '\ufeff' + [['Folio', 'Categoría', 'Tipo', 'Gravedad', 'Estado', 'Vencido', 'Fecha', 'Hora', 'Reportado', 'Plazo', 'Cerrado', 'Lugar', 'Descripción', 'Acción inmediata', 'Involucrados', 'Lesionados', 'Producto', 'Lote', 'Cliente', 'Reporta', 'Responsable', 'Causa', 'Solución', 'Acciones', 'Fotos'], ...filas].map(f => f.map(c).join(';')).join('\r\n');
   }
-  return { iso, sumar, dif, sumarHabiles, esFecha, folio, leyKarin, plazosLeyKarin, vencido, acciones, atencion, resumen, porMes, norm, filtrar, fusionar, combinar, normalizar, leerRespaldo, csv };
+  return { iso, sumar, dif, sumarHabiles, esFecha, folio, leyKarin, plazosLeyKarin, vencido, acciones, atencion, resumen, porMes, norm, filtrar, fusionar, comoNuevo, combinar, normalizar, leerRespaldo, csv };
 })();
 if (typeof module !== 'undefined') module.exports = { Logica };
