@@ -1,0 +1,7 @@
+# Datos exportados desde la app (personas, denuncias, fotos): nunca subir
+*.csv
+*respaldo*.json
+
+# Configuración local
+.claude/
+.DS_Store
