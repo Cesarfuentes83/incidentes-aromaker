@@ -17,4 +17,8 @@ const GRAVEDADES = {
   critica: { nombre: 'Crítica', dias: 1, ayuda: 'Peligro grave o detiene la operación.' }
 };
 const ESTADOS = { abierto: 'Abierto', proceso: 'En proceso', cerrado: 'Cerrado' };
+/* Código de la organización (Más → Código de la organización). Es público y no da acceso a nada.
+   Con un código aquí, la app sólo acepta cuentas creadas por esos administradores y nadie más puede configurarla.
+   Vacío: se puede configurar escribiendo CONFIGURAR en el cuadro del acceso. */
+const ORGANIZACION = '';
 if (typeof module !== 'undefined') module.exports = { CATEGORIAS, TIPOS_LEY_KARIN, GRAVEDADES, ESTADOS };

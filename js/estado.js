@@ -14,7 +14,9 @@ const Estado = (() => {
   const leer = async (...k) => { const v = bd.transaction('varios').objectStore('varios'); return Promise.all(k.map(x => pedir(v.get(x)))); };
   const mia = k => `${k}:${d.sesion.id}`, refrescar = () => { d.incidentes = [...abiertos.values()].map(x => x.i); };
 
-  async function iniciar() { bd ||= await conectar(); const [o, u] = await leer('org', 'usuarios'); d.org = o || null; d.usuarios = u || []; }
+  async function iniciar() { bd ||= await conectar(); const [o, u] = await leer('org', 'usuarios'); d.org = o || null; d.usuarios = u || []; d.ajena = !!o && !await propia(o); }
+  /** Si la app está amarrada a una organización, sólo vale esa. */
+  const propia = async org => !ORGANIZACION || await C.huella(org) === ORGANIZACION;
   /** Descifra sólo lo nuevo o cambiado desde la última lectura. */
   async function cargar() {
     const s = d.sesion, todos = await pedir(bd.transaction('incidentes').objectStore('incidentes').getAll());
@@ -47,10 +49,10 @@ const Estado = (() => {
 
   return {
     d, iniciar, cargar, salir,
-    async configurar(nombre, clave) { const { org, secretos } = await C.crearOrg(), u = await C.crearUsuario(nombre, true, clave, org, secretos); await escribir((_, v) => { v.put(org, 'org'); v.put([u], 'usuarios'); }); d.org = org; d.usuarios = [u]; await abrirSesion(await C.entrar(u, clave)); },
-    async entrar(id, clave) { const s = await C.entrar(d.usuarios.find(u => u.id === id), clave); if (!s) return false; await abrirSesion(s); return true; },
+    async configurar(nombre, clave) { if (ORGANIZACION || d.org) throw new Error('La app ya tiene organización'); const { org, secretos } = await C.crearOrg(), u = await C.crearUsuario(nombre, true, clave, org, secretos); await escribir((_, v) => { v.put(org, 'org'); v.put([u], 'usuarios'); }); d.org = org; d.usuarios = [u]; await abrirSesion(await C.entrar(u, clave)); },
+    async entrar(id, clave) { if (!await propia(d.org)) return false; const s = await C.entrar(d.usuarios.find(u => u.id === id), clave); if (!s) return false; await abrirSesion(s); return true; },
     /** 'ok', 'otra' si el equipo ya es de otra organización. */
-    async agregarAcceso({ org, u }) { if (d.org && (d.org.id !== org.id || d.org.pub !== org.pub)) return 'otra'; const us = [...d.usuarios.filter(x => x.id !== u.id), u]; await escribir((_, v) => { v.put(org, 'org'); v.put(us, 'usuarios'); }); d.org = org; d.usuarios = us; return 'ok'; },
+    async agregarAcceso({ org, u }) { if (!await propia(org)) return 'otra'; if (d.org && (d.org.id !== org.id || d.org.pub !== org.pub)) return 'otra'; const us = [...d.usuarios.filter(x => x.id !== u.id), u]; await escribir((_, v) => { v.put(org, 'org'); v.put(us, 'usuarios'); }); d.org = org; d.usuarios = us; return 'ok'; },
     async crearUsuarios(nombres, admin) { const n = []; for (const x of nombres) n.push(await C.crearUsuario(x, admin, C.claveInicial(), d.org, d.sesion.cofre.secretos, true)); await ponerUsuarios([...d.usuarios, ...n]); },
     verInicial: u => u.inicial ? C.abrir(d.sesion.aes, u.inicial, u.id) : Promise.resolve(null),
     async reponer(id) { const n = await C.reponer(d.usuarios.find(u => u.id === id), d.sesion, C.claveInicial()); await ponerUsuarios(d.usuarios.map(u => u.id === id ? n : u)); },
@@ -66,7 +68,7 @@ const Estado = (() => {
     async eliminar(id) { const e = { ...d.eliminados, [id]: Date.now() }; await escribir((s, v) => { s.delete(id); v.put(e, 'eliminados'); }); d.eliminados = e; abiertos.delete(id); refrescar(); },
     async ajustar(x) { const a = { ...d.ajustes, ...x }, c = await C.cerrar(d.sesion.datos, a, 'ajustes'); await escribir((_, v) => v.put(c, mia('ajustes'))); d.ajustes = a; },
     async borrador(b) { const k = mia('borrador'); d.borrador = b; const c = b && await C.cerrar(d.sesion.datos, b, 'borrador'); await escribir((_, v) => c ? v.put(c, k) : v.delete(k)); },
-    async vaciar() { await escribir((s, v) => { s.clear(); v.clear(); }); salir(); d.org = null; d.usuarios = []; d.eliminados = {}; },
+    async vaciar() { await escribir((s, v) => { s.clear(); v.clear(); }); salir(); d.org = null; d.usuarios = []; d.eliminados = {}; d.ajena = false; },
 
     conAutor: id => !!abiertos.get(id)?.sello.llaves.autor,
     envio: ids => JSON.stringify({ app: APP, version: 2, tipo: 'envio', org: d.org.id, registros: ids.map(i => abiertos.get(i)?.registro).filter(Boolean) }),
@@ -75,7 +77,7 @@ const Estado = (() => {
     /** En un equipo nuevo: deja todo cifrado y listo para que entre un administrador. */
     async restaurar(j) {
       if (!j || j.app !== APP || j.version !== 2 || j.tipo !== 'respaldo' || !C.orgValida(j.org) || !Array.isArray(j.accesos) || !Array.isArray(j.registros) || typeof j.sellado !== 'string') return false;
-      const us = j.accesos.filter(C.usuarioValido); if (!us.length) return false;
+      const us = j.accesos.filter(C.usuarioValido); if (!us.length || !await propia(j.org)) return false;
       await escribir((s, v) => { j.registros.filter(C.registroValido).forEach(r => s.put(r)); v.put(j.org, 'org'); v.put(us, 'usuarios'); v.put(j.sellado, 'sellado'); }); d.org = j.org; d.usuarios = us; return true;
     },
     /** Revisa un archivo sin guardar nada. Devuelve qué cambiaría, o un texto con el problema. */

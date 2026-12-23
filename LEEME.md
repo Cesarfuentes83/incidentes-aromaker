@@ -30,6 +30,12 @@ Los incidentes **nunca** se suben a Git: contienen nombres y denuncias. `.gitign
 - Quitar a alguien lo saca de la lista, pero no borra lo que ya tiene en su teléfono. Un administrador quitado conserva las llaves.
 - En un reporte sin nombre, el archivo no dice quién lo hizo; quien lo recibe sí ve desde qué contacto llegó.
 
+## Quién puede ser administrador
+
+Sólo quien otro administrador crea en Más → Usuarios. El enlace de la app, por sí solo, no da acceso.
+
+`ORGANIZACION` en `js/datos.js` amarra la app a una organización: con ese código puesto nadie puede configurar otra ni usar cuentas ajenas. Se copia desde Más → Código de la organización. Mientras está vacío, la primera cuenta se crea escribiendo `CONFIGURAR` en el cuadro del acceso.
+
 ## Cómo circulan los reportes
 
 No hay sincronización automática.

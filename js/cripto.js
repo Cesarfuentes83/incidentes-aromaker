@@ -46,6 +46,8 @@ const Cripto = (() => {
     } catch (e) { return null; }
   }
 
+  /** Identifica a la organización sin revelar nada: resumen de su llave pública. */
+  const huella = async org => url(aTexto(await S.digest('SHA-256', cod(org.id + '.' + org.pub))));
   const PRE = 'AROMAKER1.', url = t => t.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   /** Texto para llevar una cuenta a un teléfono. Sin la clave no sirve. */
   function codigo(org, u) { const { rescate, inicial, ...x } = u; return PRE + url(aTexto(cod(JSON.stringify({ org, u: x })))); }
@@ -58,6 +60,6 @@ const Cripto = (() => {
   const usuarioValido = u => !!u && [u.id, u.nombre, u.sal, u.cofre].every(txt) && ['admin', 'reportante'].includes(u.rol) && Number.isInteger(u.vueltas) && u.vueltas >= 100000 && u.vueltas <= 5000000;
   const registroValido = r => !!r && txt(r.id) && txt(r.datos) && !!r.llaves && txt(r.llaves.org);
   function claveInicial() { const A = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; const s = [...azar(10)].map(b => A[b % 32]).join(''); return s.slice(0, 5) + '-' + s.slice(5); }
-  return { disponible: !!S, crearOrg, crearUsuario, entrar, cambiarClave, reponer, sellar, abrirRegistro, cerrar, abrir, codigo, leerCodigo, orgValida, usuarioValido, registroValido, claveInicial };
+  return { disponible: !!S, crearOrg, crearUsuario, entrar, cambiarClave, reponer, sellar, abrirRegistro, cerrar, abrir, huella, codigo, leerCodigo, orgValida, usuarioValido, registroValido, claveInicial };
 })();
 if (typeof module !== 'undefined') module.exports = { Cripto };
